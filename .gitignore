@@ -36,12 +36,6 @@ docs/.obsidian/
 __pycache__/
 
 
-# AI assistant files live in the private IF-Projects repo, not in this public one
-CLAUDE.md
-claude.md
-CLAUDE.local.md
-.claude/
-
 # Kept in the private IF-Projects repository (linked into tests/ by beguilerPrivate/link.sh)
 /tests/fieldTrials
 /tests/defects
