@@ -1448,11 +1448,13 @@ bool bglParser::processBeguilerSettings(){
             typeMember* m = findMemberInHierarchy(schema, [&](typeMember* tm){ return tm->name == key; });
             // An int setting an extension declares (`extend class beguilerSettingsType`) may come from an
             // include below this block: it is checked once the whole program is read.
-            if(!m && file.peekToken().is(eTokenType::integer)){
+            bool laterInt  = file.peekToken().is(eTokenType::integer);
+            bool laterName = file.peekToken().is(eTokenType::identifier);
+            if(!m && (laterInt || laterName)){
                 cfg.settingsToCheck.push_back({propName.originalValue.empty() ? key : propName.originalValue,
                                                format("{0}:{1}:{2}: ", propName.src.file, propName.src.line,
                                                       max(1, propName.src.col - (int)(propName.originalValue.empty() ? key : propName.originalValue).size()))});
-                memberType = "int";
+                if(laterInt) memberType = "int";
             }
             else if(!m)
                 parsingError(format("Unknown beguilerSettings property '{0}'", key));
@@ -1487,6 +1489,15 @@ bool bglParser::processBeguilerSettings(){
             if(!expectInt && !expectStr && !val.is(eTokenType::identifier))
                 parsingError(format("beguilerSettings property '{0}' expects a {1} value, got '{2}'", key,
                                     typeDisplayName(memberType), val.originalValue.empty() ? val.value : val.originalValue));
+            if(auto* ed = languageService.findEnum(memberType); ed && val.is(eTokenType::identifier)){
+                bool member = false;
+                for(enumValueDef* ev : ed->namedValues) if(ev->name == val.value) member = true;
+                if(!member)
+                    parsingError(format("beguilerSettings property '{0}' expects a {1} value, got '{2}'",
+                                        propName.originalValue.empty() ? key : propName.originalValue,
+                                        ed->displayName.empty() ? ed->name : ed->displayName,
+                                        val.originalValue.empty() ? val.value : val.originalValue));
+            }
         }
 
         string strVal = val.value;
@@ -1499,6 +1510,8 @@ bool bglParser::processBeguilerSettings(){
         // Per-property storage and semantic validation
         if(memberType == "int" && val.is(eTokenType::integer) && !cfg.intSettings.count(key))
             cfg.intSettings[key] = stoi(strVal);
+        if(val.is(eTokenType::identifier) && !cfg.identSettings.count(key))
+            cfg.identSettings[key] = lowerText(strVal);
         if(key == "errorformat"){
             string upper = strVal;
             transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
@@ -1599,6 +1612,8 @@ bool bglParser::processBeguilerSettings(){
             else if(cfg.claim(key)) cfg.blorbEnabled = (strVal == "true");
         }
         else if(key == "blorbassetpath"){ if(cfg.blorbAssetPath.empty()) cfg.blorbAssetPath = rewritePathSeps(strVal); }
+        else if(key == "cover"){          if(cfg.cover.empty())          cfg.cover          = strVal; }
+        else if(key == "coverdescription"){ if(cfg.coverDescription.empty()) cfg.coverDescription = strVal; }
         else if(key == "author"){         if(cfg.author.empty())         cfg.author         = strVal; }
         else if(key == "title"){          if(cfg.title.empty())          cfg.title          = strVal; }
         else if(key == "headline"){       if(cfg.headline.empty())       cfg.headline       = strVal; }
@@ -1641,8 +1656,17 @@ void bglParser::checkDeferredSettings(){
     for(auto& [key, at] : beguilerSettings.settingsToCheck){
         auto* vd = dynamic_cast<variableDeclaration*>(findMemberInHierarchy(schema, [&](typeMember* tm){ return tm->name == lowerText(key); }));
         try {
+            string lkey = lowerText(key);
+            auto named = beguilerSettings.identSettings.find(lkey);
             if(vd == nullptr) parsingError(at + format("Unknown beguilerSettings property '{0}'", key));
-            else if(vd->type.name != "int") parsingError(at + format("beguilerSettings property '{0}' expects a {1} value", key, typeDisplayName(vd->type.name)));
+            else if(auto* ed = languageService.findEnum(vd->type.name); ed && named != beguilerSettings.identSettings.end()){
+                bool member = false;
+                for(enumValueDef* ev : ed->namedValues) if(ev->name == named->second) member = true;
+                if(!member) parsingError(at + format("beguilerSettings property '{0}' expects a {1} value, got '{2}'",
+                                                     key, ed->displayName.empty() ? ed->name : ed->displayName, named->second));
+            }
+            else if(vd->type.name != "int" || named != beguilerSettings.identSettings.end())
+                parsingError(at + format("beguilerSettings property '{0}' expects a {1} value", key, typeDisplayName(vd->type.name)));
         } catch(lspRecoverySignal&) {}
     }
     beguilerSettings.settingsToCheck.clear();

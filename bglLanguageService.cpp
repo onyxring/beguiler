@@ -81,6 +81,8 @@ eSettingKind readBeguilerSetting(const string& key, string& sv, int& iv, bool& b
     else if(key == "target")         sv = beguilerSettings.target;
     else if(key == "outputpath")     sv = beguilerSettings.outputPath;
     else if(key == "blorbassetpath") sv = beguilerSettings.blorbAssetPath;
+    else if(key == "cover")          sv = beguilerSettings.cover;
+    else if(key == "coverdescription") sv = beguilerSettings.coverDescription;
     else if(key == "informname")     sv = beguilerSettings.informName;
     else if(key == "informpath")     sv = beguilerSettings.informBinaryPath;
     else if(key == "beguilibpath")   sv = beguilerSettings.beguiLibPath;
@@ -126,6 +128,15 @@ eSettingKind readBeguilerSetting(const string& key, string& sv, int& iv, bool& b
                 iv = languageService.getClassFieldIntDefault("beguilerSettingstype", key, 0);
                 return eSettingKind::integer;
             }
+        // An enum setting a library declares reads as its value's number; unset, 0.
+        for(typeMember* m : cd->members)
+            if(auto* vd = dynamic_cast<variableDeclaration*>(m); vd && vd->name == key)
+                if(auto* ed = languageService.findEnum(vd->type.name)){
+                    iv = 0;
+                    if(auto named = beguilerSettings.identSettings.find(key); named != beguilerSettings.identSettings.end())
+                        for(enumValueDef* ev : ed->namedValues) if(ev->name == named->second) iv = ev->value;
+                    return eSettingKind::integer;
+                }
         return eSettingKind::unknown;
     }
     else return eSettingKind::unknown;

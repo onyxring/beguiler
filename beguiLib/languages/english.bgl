@@ -5,9 +5,21 @@
 //===================================================================================================
 #once
 
+/// The tense the story is told in.
+enum eNarrativeTense {
+    present = 1,   /// Present tense: "You see a door."
+    past    = 2    /// Past tense: "You saw a door."
+}
+/// The person the story is told in.
+enum eNarrativeVoice {
+    firstPerson  = 1,   /// "I see a door."
+    secondPerson = 2,   /// "You see a door."
+    thirdPerson  = 3    /// "She sees a door."
+}
+
 extend class beguilerSettingsType {
-    int narrativeTense;   /// 1 for present, 2 for past; unset, the player's `narrative_tense` decides.
-    int narrativeVoice;   /// 1, 2 or 3; unset, the player's `narrative_voice` decides.
+    eNarrativeTense narrativeTense;   /// Fixes the tense; unset, the player's `narrative_tense` decides.
+    eNarrativeVoice narrativeVoice;   /// Fixes the voice; unset, the player's `narrative_voice` decides.
 }
 
 enum _englishAre  { are }

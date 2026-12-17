@@ -173,7 +173,10 @@ superposed void _menuDrawItem(var item, int position, bool selected) {
             bgl.asm.setWindow(_menuItemWindow());
         #endif
     }
-    else line += _menuSession.style == menuStyle.fullScreen ? _menuHeaderHeight : _menuSession.startingHeight;
+    else {
+        _menuWindow(1);   // waitForKey() leaves the Z-machine on the main window
+        line += _menuSession.style == menuStyle.fullScreen ? _menuHeaderHeight : _menuSession.startingHeight;
+    }
     _menuMoveItemCursor(line);
     bgl.output.spaces(bgl.ui.statusBar.width);
     _menuMoveItemCursor(line);

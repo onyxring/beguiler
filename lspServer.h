@@ -9,6 +9,10 @@
 #include <vector>
 #include <utility>
 #include <functional>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include "json.hpp"
 #undef assert  // json.hpp includes <cassert>; undef to avoid conflict with token::assert()
 #include "typeDef.h"  // for functionDef, classDef, variableDeclaration, paramDef, sourceLocation
@@ -43,6 +47,12 @@ struct LspFunctionSpan { size_t begin = 0, end = 0, bodyOpen = std::string::npos
 
 class LspServer {
 public:
+    // #beguilerSettings names and enum values as of the last parse, so the reader can offer them too.
+    struct SettingsSnapshot {
+        nlohmann::json names = nlohmann::json::array();
+        std::map<std::string, nlohmann::json> values;   // lowercase name → enum items; null for a string, int or bool
+        std::map<std::string, std::string> enumTypes;   // lowercase name → its enum type's name, for an enum setting
+    };
     LspServer();
     void run();  // main loop — reads from stdin, writes to stdout
 
@@ -337,8 +347,25 @@ private:
     std::string lastParsedUri;
     std::vector<nlohmann::json> pendingMessages;   // read ahead of handling, so stale edits can be skipped
     std::set<std::string> staleUris;               // edited since their last parse
-    bool inputPending(int timeoutMs);
     bool newerChangeQueued(const std::string& uri);
+    // Drop queued requests the client cancelled.
+    void serviceQueue();
+
+    // Messages are read on their own thread, which answers settings-path completions itself (they
+    // need only the text) so they never wait behind a parse; everything else goes to the inbox.
+    std::deque<nlohmann::json> inbox;
+    std::mutex inboxMutex;
+    std::condition_variable inboxReady;
+    bool inputClosed = false;
+    std::mutex outputMutex;
+    std::streambuf* lspOut = nullptr;   // the real stdout: a parse points cout elsewhere to silence the compiler
+    std::map<std::string, std::string> readerTexts;   // the reader thread's copy of each open document
+    void readerLoop();
+    std::shared_ptr<const SettingsSnapshot> settingsSnapshot;
+    std::mutex snapshotMutex;
+    void refreshSettingsSnapshot();
+    // The next message from the reader; null when none arrives within `timeoutMs` (-1: wait) or input has ended.
+    nlohmann::json nextMessage(int timeoutMs);
 
     // If `uri` is open but not the last-parsed document, reparse it so the shared symbol table
     // reflects the file the request targets. No-op when it already matches.

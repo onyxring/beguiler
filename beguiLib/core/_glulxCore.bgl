@@ -186,6 +186,7 @@ extend _bglPrintRules {
 
 //-- Images ------------------------------------------------------------------
 #if (generateBlorb == true)   // Images exist only in a blorb.
+    #include<core/_imageInfo>
     /// Return `specified` with a zero width or height filled in to keep `imgSize`'s proportions.
     bglSize scaleVectors(bglSize specified, bglSize imgSize){
         float scaleX=1.0;

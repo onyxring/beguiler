@@ -37,8 +37,9 @@ Library (beguiLib):
   "gave")` prints "You give" or "Bob gave"; `they`, `them`, `their`, `theirs`
   and `themselves` give each case for any person, number and gender;
   `cThe(o, are)`, `cant`, `have` and the like cover the common verbs. The
-  `narrativeTense` and `narrativeVoice` settings fix the tense and voice, and a
-  fixed tense leaves the other tense's text out of the story file.
+  `narrativeTense` (`present`, `past`) and `narrativeVoice` (`firstPerson`,
+  `secondPerson`, `thirdPerson`) settings fix the tense and voice, and a fixed
+  tense leaves the other tense's text out of the story file.
 - `<languages/english/messages>`: the standard library's messages, written with
   `<languages/english>` in place of English.h's LanguageLM, which a merged patch
   leaves out. A game that includes it prints the same text, following the

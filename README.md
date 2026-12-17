@@ -1,3 +1,9 @@
+#### *Built in <ins>COLLABORATION</ins> with AI* 
+
+(I don't use it all the time, but I <ins>did</ins> with this project)
+
+-----
+
 # Beguiler
 
 First some clarity around names:

@@ -1,0 +1,4 @@
+#beguilerSettings { target = z5; informName = "none"; blorbAssetPath = "coverAssets";
+    cover = "
+}
+void main(){ bglInit(); }

@@ -7077,12 +7077,14 @@ Everything else is available only through `#beguilerSettings.prop` (§15.7).
 
 ## 15.6 Blorb Packaging
 
-Two properties control blorb packaging:
+Four properties control blorb packaging:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `generateBlorb` | bool | `false` | Master switch for the asset scan and the blorb build. |
 | `blorbAssetPath` | string | `"assets"` | Directory scanned for assets.  Relative to the source file's directory. |
+| `cover` | string | `""` | The cover image:  a PNG or JPEG file name in the asset directory, such as `"cover.png"`. |
+| `coverDescription` | string | `""` | A description of the cover image for players who can't see it (iFiction `<cover><description>`). |
 
 When `generateBlorb` is `true`, two extra stages will run (§18.2):
 
@@ -7090,6 +7092,10 @@ When `generateBlorb` is `true`, two extra stages will run (§18.2):
 2. **After Inform 6 succeeds**, the story file and every discovered asset are assembled into a blorb next to the story file:  `STEM.gblorb` for Glulx, `STEM.zblorb` for the Z-machine (§20.2).  The blorb carries an iFiction record built from §15.5.
 
 A missing asset directory is reported, and packaging proceeds with no assets.
+
+The cover becomes the blorb's frontispiece, the image which interpreters and game sites show for the story.  The iFiction record gains a `<cover>` section giving the image's format, width, and height, read from the file, and `coverDescription` when it is set.  A cover which names no PNG or JPEG in the asset directory is reported, and the blorb is built without one.
+
+The Z-machine does not draw images, so a `.zblorb` keeps only the cover and leaves the other pictures out (a console note counts them).  The asset enums still list every file (§15.6.1).
 
 ### 15.6.1 Asset Discovery and `_blorbAssets.bgl`
 
@@ -7143,7 +7149,7 @@ In an expression, `#beguilerSettings.property` is replaced at parse time by a li
 
 | Result | Properties |
 | --- | --- |
-| string | `title`, `author`, `headline`, `genre`, `description`, `language`, `series`, `firstPublished`, `forgiveness`, `ifid`, `target`, `outputPath`, `blorbAssetPath`, `informName`, `informPath`, `beguiLibPath`, `errorFormat`, `serial`, `includePaths` |
+| string | `title`, `author`, `headline`, `genre`, `description`, `language`, `series`, `firstPublished`, `forgiveness`, `ifid`, `target`, `outputPath`, `blorbAssetPath`, `cover`, `coverDescription`, `informName`, `informPath`, `beguiLibPath`, `errorFormat`, `serial`, `includePaths` |
 | int | `release`, `seriesNumber`, `framePoolSize`, `heapSize`, `worldBufSize` |
 | bool | `generateBlorb`, `autoInitialize`, `economy`, `filterVerbSplitWarnings`, `omitUnusedRoutines`, `rewritePaths` |
 
@@ -10512,6 +10518,8 @@ The following table lists every property accepted in a `#beguilerSettings` block
 | `autoInitialize` | bool | `true` | first | - | yes | §15.4 |
 | `beguiLibPath` | string | `"beguiLib"` | first | `-lib=DIR` | yes | §15.2 |
 | `blorbAssetPath` | string | `"assets"` | first | - | yes | §15.6 |
+| `cover` | string | `""` | first | - | yes | §15.6 |
+| `coverDescription` | string | `""` | first | - | yes | §15.6 |
 | `description` | string | `""` | first | - | yes | §15.5 |
 | `economy` | bool | `false` | first | - | yes | §15.3 |
 | `errorFormat` | `eErrorFormat` | `E1` | first | `-E1`, `-E2` | yes | §15.3 |

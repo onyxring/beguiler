@@ -735,6 +735,7 @@ class beguilerSettingsDef : public typeDef {
         int framePoolSize = -1;        // Z-machine frame pool slot count (-1 = unset; default 64 from schema)
         bool framePoolSizeSet = false; // the program gave framePoolSize; otherwise the pool is sized from the program
         map<string, int> intSettings;  // every int setting the block gives, by lowercase key; read as #beguilerSettings.key
+        map<string, string> identSettings;  // every name value the block gives (`tense = past`), both lowercase: an enum setting reads through it
         vector<pair<string, string>> settingsToCheck;   // keys not yet in the schema, with their `file:line:col`
         optional<bool> rewritePaths;   // path sep rewriting (unset = true; false only if explicitly disabled)
         bool   autoInitialize = true;  // false → BLR does NOT wrap main (replace main / [main; bglInit; _oldmain]).
@@ -750,6 +751,8 @@ class beguilerSettingsDef : public typeDef {
         // blorb packaging
         bool   blorbEnabled  = false;  // true = run asset scan + blorb build
         string blorbAssetPath;         // directory to scan; default "assets" applied by schema
+        string cover;                  // cover image file name in the asset folder (blorb Fspc)
+        string coverDescription;       // iFiction <cover><description>: the cover's alt text
         string author;                 // iFiction: game author
         string title;                  // iFiction: game title
         string headline;               // iFiction: subtitle

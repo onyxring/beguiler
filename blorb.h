@@ -45,14 +45,18 @@ public:
     struct Metadata {
         std::string ifid, title, author, headline, genre, description;
         std::string language, series, firstPublished, forgiveness;
+        std::string coverDescription;
         int seriesNumber = 0;
     };
+    // `coverId`: the resource number of the cover image (a Pict), or 0 for none. A Z-machine
+    // blorb keeps only that image: the Z-machine targets don't draw images.
     bool build(const std::string& storyFile,
                const std::string& blorbOutPath,
                const std::vector<BlorbAsset>& assets,
                const std::string& copyright,
                bool isGlulx,
-               const Metadata& meta);
+               const Metadata& meta,
+               int coverId = 0);
 
 private:
     void             writeU32BE(std::ostream& out, uint32_t v);

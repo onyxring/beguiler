@@ -10,6 +10,8 @@
 #undef assert
 
 #include "lspServer.h"
+#include <chrono>
+#include <thread>
 #include "bglParser.h"
 #include "bglLanguageService.h"
 #include "blorb.h"
@@ -18,7 +20,6 @@
 #include <iostream>
 #include <fstream>
 #ifndef _WIN32
-#include <poll.h>
 #include <unistd.h>
 #endif
 #include <sstream>
@@ -42,6 +43,58 @@ static bool isDistributor(functionDef* fd){
     return languageService.memberDistributors.count(fd->name) > 0;
 }
 extern beguilerSettingsDef beguilerSettings;
+static bool inSettingsBlock(const string& docText, int line, int col);
+json settingsPathCompletion(const string& docText, const string& curFile, int line, int col, bool& handled);
+
+// A #beguilerSettings name, or an enum setting's value after `name =`, from the snapshot of the last
+// parse. Only the plain cases: anything else (quotes, dotted names) is left to the full completion.
+static json settingsNameCompletion(const string& docText, const LspServer::SettingsSnapshot& snap,
+                                   int line, int col, bool& handled) {
+    handled = false;
+    if(!inSettingsBlock(docText, line, col)) return json();
+    istringstream stream(docText);
+    string lineText;
+    for(int i = 0; i <= line; i++) getline(stream, lineText);
+    string pre = lineText.substr(0, std::min((size_t)col, lineText.size()));
+    size_t cut = pre.find_last_of(";{");
+    if(cut != string::npos) pre = pre.substr(cut + 1);
+    auto isWord = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+    size_t i = pre.find_first_not_of(" \t");
+    if(i == string::npos) { handled = true; return snap.names; }
+    size_t nameEnd = i;
+    while(nameEnd < pre.size() && isWord(pre[nameEnd])) nameEnd++;
+    if(nameEnd == pre.size()) { handled = true; return snap.names; }        // a name being typed
+    size_t j = pre.find_first_not_of(" \t", nameEnd);
+    if(j == string::npos || pre[j] != '=' || nameEnd == i) return json();
+    size_t k = pre.find_first_not_of(" \t", j + 1);
+    string qualifier;
+    if(k != string::npos) {
+        size_t w = k;
+        while(k < pre.size() && isWord(pre[k])) k++;
+        if(k < pre.size() && pre[k] == '.' && k > w) {                     // `name = EnumType.value`
+            qualifier = pre.substr(w, k - w);
+            for(k++; k < pre.size() && isWord(pre[k]); k++) {}
+        }
+    }
+    if(k != string::npos && k != pre.size()) return json();                 // more than a value being typed
+    string name = pre.substr(i, nameEnd - i);
+    for(char& c : name) c = (char)tolower((unsigned char)c);
+    auto v = snap.values.find(name);
+    auto t = snap.enumTypes.find(name);
+    handled = true;
+    if(v == snap.values.end() || v->second.is_null()) return json::array();
+    if(!qualifier.empty()) {
+        string q = qualifier;
+        for(char& c : q) c = (char)tolower((unsigned char)c);
+        string tn = t == snap.enumTypes.end() ? string() : t->second;
+        for(char& c : tn) c = (char)tolower((unsigned char)c);
+        return q == tn ? v->second : json::array();
+    }
+    json items = v->second;
+    if(t != snap.enumTypes.end())
+        items.push_back({{"label", t->second}, {"kind", 13}, {"detail", "enum"}});
+    return items;
+}
 
 LspServer::LspServer() {}
 
@@ -76,8 +129,10 @@ void LspServer::sendMessage(const json& msg) {
     // echo identifier or string content from a file with bad encoding) reaches the wire.
     // Use replace mode so bad bytes become U+FFFD; the client still gets a coherent reply.
     string body = msg.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-    cout << "Content-Length: " << body.size() << "\r\n\r\n" << body;
-    cout.flush();
+    std::lock_guard<std::mutex> lock(outputMutex);   // the reader thread answers some requests too
+    std::ostream out(lspOut ? lspOut : cout.rdbuf());
+    out << "Content-Length: " << body.size() << "\r\n\r\n" << body;
+    out.flush();
 }
 
 void LspServer::sendResponse(const json& id, const json& result) {
@@ -112,31 +167,30 @@ void LspServer::sendNotification(const string& method, const json& params) {
 //=============================================================================
 
 void LspServer::run() {
-    // cin's own buffer, so inputPending() can see messages already read from the pipe.
     std::ios::sync_with_stdio(false);
     // Redirect stderr for logging (stdout is the LSP channel)
     cerr << "Beguile LSP server starting..." << endl;
 
     // A parse takes a noticeable time on a large program, so edits that arrive while one runs are queued and
     // only the newest edit to a document is parsed; a request on a document edited since reparses it first.
+    lspOut = cout.rdbuf();
+    std::thread(&LspServer::readerLoop, this).detach();
     while(true) {
         if(pendingMessages.empty()){
-            json msg = readMessage();
+            json msg = nextMessage(-1);
             if(msg.is_null()) break;  // EOF
             pendingMessages.push_back(msg);
         }
-        while(inputPending(0)){
-            json more = readMessage();
-            if(more.is_null()) break;
-            pendingMessages.push_back(more);
-        }
+        for(json more; !(more = nextMessage(0)).is_null(); ) pendingMessages.push_back(more);
+        serviceQueue();
+        if(pendingMessages.empty()) continue;
         json msg = pendingMessages.front();
         pendingMessages.erase(pendingMessages.begin());
         if(msg.value("method", "") == "textDocument/didChange"){
             string uri = msg["params"]["textDocument"]["uri"];
             // A burst of typing: wait briefly for the next keystroke before parsing this one.
-            while(!newerChangeQueued(uri) && inputPending(80)){
-                json more = readMessage();
+            while(!newerChangeQueued(uri)){
+                json more = nextMessage(80);
                 if(more.is_null()) break;
                 pendingMessages.push_back(more);
             }
@@ -149,21 +203,101 @@ void LspServer::run() {
             }
         }
         handleMessage(msg);
+        refreshSettingsSnapshot();
         if(shutdownRequested) break;
     }
 
     cerr << "Beguile LSP server exiting." << endl;
 }
 
-// True when another message can be read within `timeoutMs` (0: already waiting).
-bool LspServer::inputPending(int timeoutMs) {
-    if(cin.rdbuf()->in_avail() > 0) return true;
-#ifndef _WIN32
-    struct pollfd p = { STDIN_FILENO, POLLIN, 0 };
-    return poll(&p, 1, timeoutMs) > 0 && (p.revents & POLLIN);
-#else
-    return false;
-#endif
+void LspServer::readerLoop() {
+    while(true) {
+        json m = readMessage();
+        if(m.is_null()) break;
+        string method = m.value("method", "");
+        const json& p = m.contains("params") ? m["params"] : json::object();
+        if(method == "textDocument/didOpen")
+            readerTexts[p["textDocument"]["uri"]] = p["textDocument"].value("text", "");
+        else if(method == "textDocument/didChange" && p.contains("contentChanges") && !p["contentChanges"].empty())
+            readerTexts[p["textDocument"]["uri"]] = p["contentChanges"].back().value("text", "");
+        else if(method == "textDocument/didClose")
+            readerTexts.erase(p["textDocument"]["uri"].get<string>());
+        else if(method == "textDocument/completion" && m.contains("id")) {
+            string uri = p["textDocument"]["uri"];
+            auto doc = readerTexts.find(uri);
+            if(doc != readerTexts.end()) {
+                bool handled = false;
+                json r = settingsPathCompletion(doc->second, uriToPath(uri),
+                                                p["position"]["line"].get<int>(), p["position"]["character"].get<int>(), handled);
+                if(handled) { sendResponse(m["id"], r); continue; }
+                std::shared_ptr<const SettingsSnapshot> snap;
+                { std::lock_guard<std::mutex> lock(snapshotMutex); snap = settingsSnapshot; }
+                if(snap) {
+                    r = settingsNameCompletion(doc->second, *snap,
+                                               p["position"]["line"].get<int>(), p["position"]["character"].get<int>(), handled);
+                    if(handled) { sendResponse(m["id"], r); continue; }
+                }
+            }
+        }
+        { std::lock_guard<std::mutex> lock(inboxMutex); inbox.push_back(std::move(m)); }
+        inboxReady.notify_one();
+    }
+    { std::lock_guard<std::mutex> lock(inboxMutex); inputClosed = true; }
+    inboxReady.notify_all();
+}
+
+void LspServer::refreshSettingsSnapshot() {
+    classDef* schema = languageService.findClass("beguilersettingstype");
+    if(!schema) return;
+    auto snap = std::make_shared<SettingsSnapshot>();
+    for(typeMember* m : schema->members) {
+        auto* vd = dynamic_cast<variableDeclaration*>(m);
+        if(!vd) continue;
+        snap->names.push_back({{"label", vd->displayName.empty() ? vd->name : vd->displayName},
+                               {"kind", 10}, {"detail", vd->type.name}});
+        json values = nullptr;
+        if(auto* ed = languageService.findEnum(vd->type.name)) {
+            values = json::array();
+            for(enumValueDef* ev : ed->namedValues)
+                values.push_back({{"label", ev->displayName.empty() ? ev->name : ev->displayName},
+                                  {"kind", 20}, {"detail", ed->displayName.empty() ? ed->name : ed->displayName}});
+            snap->enumTypes[vd->name] = ed->displayName.empty() ? ed->name : ed->displayName;
+        }
+        snap->values[vd->name] = values;
+    }
+    std::lock_guard<std::mutex> lock(snapshotMutex);
+    settingsSnapshot = snap;
+}
+
+json LspServer::nextMessage(int timeoutMs) {
+    std::unique_lock<std::mutex> lock(inboxMutex);
+    auto ready = [&] { return !inbox.empty() || inputClosed; };
+    if(timeoutMs < 0) inboxReady.wait(lock, ready);
+    else if(!inboxReady.wait_for(lock, std::chrono::milliseconds(timeoutMs), ready)) return json();
+    if(inbox.empty()) return json();
+    json m = std::move(inbox.front());
+    inbox.pop_front();
+    return m;
+}
+
+void LspServer::serviceQueue() {
+    // A request the client has cancelled is answered as cancelled rather than worked through: each
+    // one waiting behind a parse would otherwise parse again.
+    for(size_t i = 0; i < pendingMessages.size();) {
+        const json& m = pendingMessages[i];
+        if(m.value("method", "") != "$/cancelRequest") { i++; continue; }
+        json id = m.contains("params") && m["params"].contains("id") ? m["params"]["id"] : json();
+        pendingMessages.erase(pendingMessages.begin() + i);
+        for(size_t j = 0; j < pendingMessages.size(); j++) {
+            const json& r = pendingMessages[j];
+            if(r.contains("id") && r.contains("method") && r["id"] == id) {
+                sendError(id, -32800, "Request cancelled");
+                pendingMessages.erase(pendingMessages.begin() + j);
+                if(j < i) i--;
+                break;
+            }
+        }
+    }
 }
 
 // True when a later edit to `uri` is already queued, which makes parsing this one wasted work.
@@ -1276,7 +1410,11 @@ std::pair<int,int> LspServer::functionLines(const string& uri, int line, int col
 bool LspServer::isInBeguilerSettingsBlock(const string& uri, int line, int col) {
     auto docIt = openDocuments.find(uri);
     if(docIt == openDocuments.end()) return false;
-    const string& docText = docIt->second;
+    return inSettingsBlock(docIt->second, line, col);
+}
+
+// True when (line, col) of `docText` falls inside a #beguilerSettings block. Text only: safe off the main thread.
+static bool inSettingsBlock(const string& docText, int line, int col) {
     // Convert (line, col) to an absolute offset. Clamp a cursor past end-of-line to that line's '\n'.
     size_t cursorOffset = docText.size();
     int curLine = 0, curCol = 0;
@@ -2736,9 +2874,14 @@ json LspServer::completeI6Include(const string& uri, int line, int col, const st
     return json();
 }
 
-// Completion case: `includePaths = "..."` directory segments inside #beguilerSettings.
-json LspServer::completeIncludePathsDir(const string& uri, int line, int col, const string& lineText,
-                                        bool insideBsBlock, bool& handled) {
+// Completion case: `includePaths = "..."` directory segments, and `cover = "..."` asset images,
+// inside #beguilerSettings.
+// Text only (no parse, no server state), so the message reader answers it while a parse runs.
+json settingsPathCompletion(const string& docText, const string& curFile, int line, int col, bool& handled) {
+    istringstream stream(docText);
+    string lineText;
+    for(int i = 0; i <= line; i++) getline(stream, lineText);
+    bool insideBsBlock = inSettingsBlock(docText, line, col);
     handled = false;
     // ── Phase 0d: `includePaths = "…"` directory completion (in #beguilerSettings) ──
     // Inside a #beguilerSettings block the includePaths value is a filesystem path. Offer only
@@ -2768,7 +2911,6 @@ json LspServer::completeIncludePathsDir(const string& uri, int line, int col, co
                 int segStartCol  = pathStart + (int)((slash == string::npos) ? 0 : slash + 1);
 
                 // Resolve the base directory to list (relative to the source file's dir).
-                string curFile = documentParsePaths.count(uri) ? documentParsePaths[uri] : uriToPath(uri);
                 filesystem::path srcDir = filesystem::path(curFile).parent_path();
                 filesystem::path base;
                 if(dirPrefix.empty())                              base = srcDir;
@@ -2804,9 +2946,65 @@ json LspServer::completeIncludePathsDir(const string& uri, int line, int col, co
                 // isIncomplete: re-query each keystroke so the substring filter re-runs.
                 handled = true; return json{{"isIncomplete", true}, {"items", items}};
             }
+            if(headCompact == "cover=") {
+                // `cover = "…"`: the PNG and JPEG files in the asset folder, which is scanned flat.
+                int valueStart = (int)(lt + q) + 1;
+                string typed = includeQuery(lineText, col, (int)(lt + q));
+                // The document's own blorbAssetPath: the parse stops at the open quote being typed.
+                string assetPath = "assets";
+                {
+                    string doc = docText;
+                    for(char& c : doc) c = (char)tolower((unsigned char)c);
+                    size_t k = doc.find("blorbassetpath");
+                    if(k != string::npos) k = doc.find_first_not_of(" \t", k + 14);
+                    if(k != string::npos && doc[k] == '=') k = doc.find_first_not_of(" \t", k + 1);
+                    if(k != string::npos && doc[k] == '"') {
+                        size_t e = doc.find('"', k + 1);
+                        if(e != string::npos) assetPath = docText.substr(k + 1, e - k - 1);
+                    }
+                }
+                filesystem::path assets = filesystem::path(assetPath).is_absolute()
+                    ? filesystem::path(assetPath) : filesystem::path(curFile).parent_path() / assetPath;
+                json items = json::array();
+                std::error_code ec;
+                if(filesystem::is_directory(assets, ec)) {
+                    for(filesystem::directory_iterator it(assets, ec), end; !ec && it != end; it.increment(ec)) {
+                        if(!it->is_regular_file(ec)) continue;
+                        string name = it->path().filename().string();
+                        string ext = it->path().extension().string();
+                        for(char& c : ext) c = (char)tolower((unsigned char)c);
+                        if(ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+                        if(!ciContains(name, typed)) continue;
+                        items.push_back({
+                            {"label", name},
+                            {"kind", 17},                              // CompletionItemKind.File
+                            {"detail", "image in " + assetPath},
+                            {"filterText", typed + name},
+                            {"textEdit", {
+                                {"range", {
+                                    {"start", {{"line", line}, {"character", valueStart}}},
+                                    {"end",   {{"line", line}, {"character", col}}}
+                                }},
+                                {"newText", name}
+                            }}
+                        });
+                    }
+                }
+                handled = true; return json{{"isIncomplete", true}, {"items", items}};
+            }
         }
     }
     return json();
+}
+
+json LspServer::completeIncludePathsDir(const string& uri, int line, int col, const string& lineText,
+                                        bool insideBsBlock, bool& handled) {
+    (void)lineText; (void)insideBsBlock;
+    handled = false;
+    auto doc = openDocuments.find(uri);
+    if(doc == openDocuments.end()) return json();
+    string curFile = documentParsePaths.count(uri) ? documentParsePaths[uri] : uriToPath(uri);
+    return settingsPathCompletion(doc->second, curFile, line, col, handled);
 }
 
 // Locate the call argument the cursor sits in: scan back from `col` for the enclosing unmatched `(`,
@@ -3748,6 +3946,7 @@ json LspServer::completeBeguilerSettingsBlock(int col, const string& lineText, b
                     {"detail", ed->displayName.empty() ? ed->name : ed->displayName}
                 });
             }
+            items.push_back({{"label", ed->displayName.empty() ? ed->name : ed->displayName}, {"kind", 13}, {"detail", "enum"}});
             handled = true; return items;
         }
 

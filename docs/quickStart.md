@@ -101,6 +101,12 @@ Everything should now be configured to work.  Just verify...
 
 With the extension, set a breakpoint in your `.bgl` and start debugging to step through your code as it runs. Step-through debugging works for both **Z-machine** and **Glulx** targets.
 
+## Publish your game on itch.io
+
+Right-click your game's `.bgl` file and choose **Beguile: Export for Web (itch.io)**. Beguilex rebuilds the game and writes `<name>-web.zip` beside the story file. On your itch.io game page, upload the zip and tick **This file will be played in the browser**; players can then play it right on the page. To offer a download too, upload the story file (or blorb) as a second file.
+
+The page takes its title and author from `#beguilerSettings` (`title`, `author`) when `generateBlorb = true`. Set `cover` to an image in your asset folder (for example `cover = "cover.png";`) to give the blorb a cover; a Z-machine blorb keeps only that image.
+
 ## Troubleshooting
 
 - **A library include reports "file not found":** the library folder is not on your include path. Add it via `includePaths` in `#beguilerSettings` or the extension setting.

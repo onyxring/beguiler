@@ -4,7 +4,7 @@
 // INPUT: go
 // INPUT: quit
 // INPUT: y
-#beguilerSettings { target = z5; includePaths = "../../../inform6/stdlib"; narrativeTense = 2; narrativeVoice = 1; }
+#beguilerSettings { target = z5; includePaths = "../../../inform6/stdlib"; narrativeTense = past; narrativeVoice = firstPerson; }
 #include <bindings/i6StandardLibrary>
 #includeI6 "parser"
 #includeI6 "verblib"

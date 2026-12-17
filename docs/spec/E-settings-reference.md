@@ -8,6 +8,8 @@ The following table lists every property accepted in a `#beguilerSettings` block
 | `autoInitialize` | bool | `true` | first | - | yes | §15.4 |
 | `beguiLibPath` | string | `"beguiLib"` | first | `-lib=DIR` | yes | §15.2 |
 | `blorbAssetPath` | string | `"assets"` | first | - | yes | §15.6 |
+| `cover` | string | `""` | first | - | yes | §15.6 |
+| `coverDescription` | string | `""` | first | - | yes | §15.6 |
 | `description` | string | `""` | first | - | yes | §15.5 |
 | `economy` | bool | `false` | first | - | yes | §15.3 |
 | `errorFormat` | `eErrorFormat` | `E1` | first | `-E1`, `-E2` | yes | §15.3 |

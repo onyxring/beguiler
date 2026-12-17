@@ -41,6 +41,9 @@ CASES = [
     # A setting an extension declares completes in a #beguilerSettings block above its include.
     dict(name='extension setting completion', doc='tests/lsp/ext_settings_completion.bgl', at=(2, 4),
          has=['stringHeapSize', 'stringCaptureSize', 'target']),
+    # `cover = "` offers the PNG and JPEG files in the asset folder, not its other files.
+    dict(name='cover completion', doc='tests/lsp/cover_completion.bgl', at=(2, 13),
+         has=['front.png', 'back.jpg'], lacks=['notes.txt']),
     # An extension's settings, set above its include, raise no diagnostic.
     dict(name='extension settings valid', doc='tests/lsp/ext_settings_valid.bgl', at=(1, 0), no_diagnostics=True),
     # A misspelled int setting is still reported once the whole program is read.

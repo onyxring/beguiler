@@ -180,12 +180,50 @@ void Blorb::writeEnumFile(const vector<BlorbAsset>& assets,
 // Phase 2 — IFF/IFRS assembly
 // ---------------------------------------------------------------------------
 
+// An image's iFiction format name and pixel size, read from its header.
+struct ImageInfo { string format; int width = 0, height = 0; };
+
+static bool imageInfo(const vector<char>& d, ImageInfo& out) {
+    auto u8  = [&](size_t i) { return (unsigned)(unsigned char)d[i]; };
+    auto u16 = [&](size_t i) { return (int)((u8(i) << 8) | u8(i + 1)); };
+    auto u32 = [&](size_t i) { return (int)((u8(i) << 24) | (u8(i + 1) << 16) | (u8(i + 2) << 8) | u8(i + 3)); };
+    // PNG: the IHDR chunk comes first, width then height.
+    if(d.size() >= 24 && u8(0) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') {
+        out = { "png", u32(16), u32(20) };
+        return true;
+    }
+    // JPEG: walk the segments to the first start-of-frame marker.
+    if(d.size() >= 4 && u8(0) == 0xFF && u8(1) == 0xD8) {
+        for(size_t p = 2; p + 9 < d.size();) {
+            if(u8(p) != 0xFF) { p++; continue; }
+            unsigned m = u8(p + 1);
+            if(m == 0xFF) { p++; continue; }
+            if(m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7)) { p += 2; continue; }
+            if(m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+                out = { "jpg", u16(p + 7), u16(p + 5) };
+                return true;
+            }
+            p += 2 + u16(p + 2);
+        }
+    }
+    return false;
+}
+
+static string xmlEscape(const string& s) {
+    string r;
+    for(char c : s) {
+        if(c == '&') r += "&amp;"; else if(c == '<') r += "&lt;"; else if(c == '>') r += "&gt;"; else r += c;
+    }
+    return r;
+}
+
 bool Blorb::build(const string& storyFile,
                   const string& blorbOutPath,
                   const vector<BlorbAsset>& assets,
                   const string& copyright,
                   bool isGlulx,
-                  const Metadata& meta) {
+                  const Metadata& meta,
+                  int coverId) {
     // Load story file
     vector<char> storyData;
     try {
@@ -198,7 +236,9 @@ bool Blorb::build(const string& storyFile,
     // Load all asset data up front
     struct AssetData { const BlorbAsset* asset; vector<char> data; };
     vector<AssetData> assetDatas;
+    int imagesLeftOut = 0;
     for(auto& a : assets) {
+        if(!isGlulx && a.kind == AssetKind::Image && a.resourceId != coverId) { imagesLeftOut++; continue; }
         try {
             assetDatas.push_back({ &a, readFile(a.filePath) });
         } catch(const exception& e) {
@@ -248,6 +288,8 @@ bool Blorb::build(const string& storyFile,
 
     // IFmd chunk — iFiction XML metadata (Treaty of Babel rev 12)
     if(!meta.ifid.empty()) {
+        const vector<char>* coverData = nullptr;
+        for(auto& ad : assetDatas) if(coverId > 0 && ad.asset->resourceId == coverId) coverData = &ad.data;
         string fmt = isGlulx ? "glulx" : "zcode";
         string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                      "<ifiction version=\"1.0\" xmlns=\"http://babel.ifarchive.org/protocol/iFiction/\">\n"
@@ -267,8 +309,17 @@ bool Blorb::build(const string& storyFile,
         if(!meta.series.empty())         xml += "      <series>" + meta.series + "</series>\n";
         if(meta.seriesNumber > 0)        xml += "      <seriesnumber>" + to_string(meta.seriesNumber) + "</seriesnumber>\n";
         if(!meta.forgiveness.empty())    xml += "      <forgiveness>" + meta.forgiveness + "</forgiveness>\n";
-        xml += "    </bibliographic>\n"
-               "    <colophon>\n"
+        xml += "    </bibliographic>\n";
+        ImageInfo img;
+        if(coverData && imageInfo(*coverData, img)) {
+            xml += "    <cover>\n"
+                   "      <format>" + img.format + "</format>\n"
+                   "      <height>" + to_string(img.height) + "</height>\n"
+                   "      <width>" + to_string(img.width) + "</width>\n";
+            if(!meta.coverDescription.empty()) xml += "      <description>" + xmlEscape(meta.coverDescription) + "</description>\n";
+            xml += "    </cover>\n";
+        }
+        xml += "    <colophon>\n"
                "      <generator>Beguile</generator>\n"
                "      <generatorversion>" + to_string(compilerVersion().number()) + "</generatorversion>\n"
                "      <originated>" + fmt + "</originated>\n"
@@ -277,6 +328,13 @@ bool Blorb::build(const string& storyFile,
                "</ifiction>\n";
         Chunk c; c.type = "IFmd";
         c.data.assign(xml.begin(), xml.end());
+        chunks.push_back(std::move(c));
+    }
+
+    // Fspc: the cover image, by its Pict resource number.
+    if(coverId > 0) {
+        Chunk c; c.type = "Fspc";
+        c.data = { char((coverId >> 24) & 0xFF), char((coverId >> 16) & 0xFF), char((coverId >> 8) & 0xFF), char(coverId & 0xFF) };
         chunks.push_back(std::move(c));
     }
 
@@ -385,5 +443,8 @@ bool Blorb::build(const string& storyFile,
     f.close();
     cout << "Blorb: wrote '" << blorbOutPath << "' ("
          << assetDatas.size() << " asset(s) + story)\n";
+    if(imagesLeftOut > 0)
+        cout << "Blorb: left out " << imagesLeftOut << " image(s): the Z-machine doesn't draw images"
+             << (coverId > 0 ? "; only the cover is kept.\n" : ".\n");
     return false;
 }

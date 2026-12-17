@@ -17,8 +17,8 @@
     title    = "Monkeys and Car Keys";
     headline = "^Copyright (c) 2025: Jim Fisher^";
     release  = 104;
-    narrativeTense = 1;     // present tense: past-tense text is left out
-    narrativeVoice = 2;     // second person
+    narrativeTense = present;      // past-tense text is left out
+    narrativeVoice = secondPerson;
 }
 #using bgl
 #using bgl.printRules;   // {italics} / {roman} / {the(…)} in interpolated text

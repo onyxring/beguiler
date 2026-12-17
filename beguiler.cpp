@@ -176,6 +176,10 @@ void beguiler::extractBlorbSettings(const string& filename) {
             static const std::regex intEntry(R"(([A-Za-z_]\w*)\s*=\s*(\d+)\s*;)");
             for(std::sregex_iterator it(blockLower.begin(), blockLower.end(), intEntry), end; it != end; ++it)
                 beguilerSettings.intSettings.emplace((*it)[1].str(), stoi((*it)[2].str()));
+            // `key = <name>`, for the enum settings a library declares: read before the enum is.
+            static const std::regex nameEntry(R"(([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*;)");
+            for(std::sregex_iterator it(blockLower.begin(), blockLower.end(), nameEntry), end; it != end; ++it)
+                beguilerSettings.identSettings.emplace((*it)[1].str(), (*it)[2].str());
         }
 
         // autoInitialize (default true): record on the settings struct here. The gating symbol is
@@ -844,7 +848,23 @@ void beguiler::buildBlorb(CompileJob& job) {
         meta.seriesNumber   = beguilerSettings.seriesNumber;
         meta.firstPublished = beguilerSettings.firstPublished;
         meta.forgiveness    = beguilerSettings.forgiveness;
-        blorb.build(settings.outFile, blorbOut, blorbAssets, "", isGlulx, meta);
+        meta.coverDescription = beguilerSettings.coverDescription;
+        int coverId = 0;
+        if(!beguilerSettings.cover.empty()) {
+            for(const BlorbAsset& a : blorbAssets) {
+                if(a.kind != AssetKind::Image) continue;
+                string name = fs::path(a.filePath).filename().string();
+                if(name.size() == beguilerSettings.cover.size()
+                   && equal(name.begin(), name.end(), beguilerSettings.cover.begin(),
+                            [](char x, char y){ return tolower((unsigned char)x) == tolower((unsigned char)y); })) {
+                    coverId = a.resourceId;
+                    break;
+                }
+            }
+            if(coverId == 0)
+                cerr << "Blorb: cover '" << beguilerSettings.cover << "' is not a PNG or JPEG in the asset folder: no cover.\n";
+        }
+        blorb.build(settings.outFile, blorbOut, blorbAssets, "", isGlulx, meta, coverId);
     }
 }
 
