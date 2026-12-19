@@ -15,6 +15,10 @@
 // cancels the line input. A click with no hyperlink request pending prints a note and ends the run,
 // and a line request that resumes with pre-entered text prints it as `[initial: …]`.
 //
+// A story that includes <extensions/stdlib/webPage> runs with the page's half of it (beguilex
+// media/bgl-webpage.js, or $BGL_WEBPAGE_JS). A line `@page TEXT` sends TEXT to the story as a message
+// from its page, and each message the story sends its page prints as `[page: kind target] body`.
+//
 // Quixe comes from $QUIXE_DIR, else beguilex's node_modules (the same install that provides zvm).
 'use strict';
 const fs = require('fs');
@@ -84,6 +88,7 @@ function collect(content){
     const tagged = [];   // other windows' lines: after the main window's text for the same update,
     let promptAt = -1;   // but before its trailing `>` prompt, which the command's echo continues
     let mainAdded = false;
+    for(const m of pageMessages.splice(0)) tagged.push(`\n${m}\n`);   // sent to the page during the turn
     for(const win of content || []){
         if(showGrids && win.lines){
             const g = grids.get(win.id) || [];
@@ -129,6 +134,7 @@ function collect(content){
     promptIdx = promptAt >= 0 ? promptAt + tagged.length : -1;
 }
 
+const pageMessages = [];   // what the story sent its web page since the last update
 const links = [];   // every hyperlinked run of text printed, in order: { win, value }
 
 let iface = null;
@@ -183,6 +189,11 @@ glkote.update = (arg) => {
     if(showGrids) snapshotGrids();
     if(inputLines.length === 0) return finish();
     const line = inputLines.shift();
+    const page = /^@page\s(.*)$/.exec(line);
+    if(page){
+        setImmediate(() => global.window.bglWebPage.send(page[1]));
+        return;
+    }
     const click = /^@link\s+(\d+)(?:\s(.*))?$/.exec(line);
     if(click){
         const link = links[Number(click[1]) - 1];
@@ -199,6 +210,23 @@ glkote.update = (arg) => {
     const value = req.type === 'char' ? (line.length ? line[0] : 'return') : line;
     setImmediate(() => iface.accept({ type: req.type, gen: arg.gen, window: req.id, value }));
 };
+
+// The web page's half of <extensions/stdlib/webPage>, for a story that carries its signature
+let lastGen = 0;
+if(fs.readFileSync(story).includes('BGL-WEBPAGE/1')){
+    const script = process.env.BGL_WEBPAGE_JS || path.join(quixeDir, '..', '..', 'media', 'bgl-webpage.js');
+    glkote.extevent = (value) => setImmediate(() => iface.accept({ type: 'external', gen: lastGen, value }));
+    const shown = glkote.update;
+    glkote.update = (arg) => {
+        lastGen = arg.gen;
+        shown(arg);
+    };
+    console.warn = () => {};   // the page's own notes (no element to fill here)
+    require(script);
+    global.window.bglWebPage.onMessage((kind, target, body) => pageMessages.push(`[page: ${kind}${target ? ' ' + target : ''}] ${body}`));
+    if(typeof global.jQuery.extend !== 'function') global.jQuery.extend = Object.assign;   // app.js's stand-in lacks it
+    global.window.game_options = Object.assign({}, global.window.game_options, global.window.bglGameOptions);
+}
 
 new Q(0).init(story, () => {});
 // Long-play runs (thousands of turns) need minutes; GLULX_RUN_TIMEOUT (ms) overrides.

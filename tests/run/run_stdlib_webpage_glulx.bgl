@@ -1,0 +1,32 @@
+// run_stdlib_webpage_glulx — <extensions/stdlib/webPage>: messages between the game and its web page.
+// The runner plays the page's half (beguilex media/bgl-webpage.js): `@page` lines are messages from the page.
+// EXPECT_OUTPUT: [page: html #frame] <img src="picture.svg">
+// EXPECT_OUTPUT: [page: script] console.log("hi")
+// EXPECT_OUTPUT: [available: yes]
+// EXPECT_OUTPUT: [from page: wave, matched]
+// EXPECT_OUTPUT: [from page: Hello There, unmatched]
+// INPUT: paint
+// INPUT: @page wave
+// INPUT: @page Hello There
+// INPUT: quit
+// INPUT: y
+#beguilerSettings { target = glulx; includePaths = "../../../inform6/stdlib"; }
+#include <bindings/i6StandardLibrary>
+#includeI6 "parser"
+#includeI6 "verblib"
+#include <extensions/stdlib/webPage>
+object room { short_name = "Room"; string description = "A room."; attributes = {light}; }
+void fromPage() {
+    print("[from page: "); webPage.printMessage();
+    if(webPage.messageIs("WAVE")) print(", matched]^"); else print(", unmatched]^");
+}
+verb Paint {
+    grammar = { {.paint} };
+    void handler() {
+        webPage.setHtml("#frame", "<img src=~picture.svg~>");
+        webPage.runScript("console.log(~hi~)");
+        if(webPage.available()) print("[available: yes]^"); else print("[available: no]^");
+    }
+}
+bool Initialise() { location = room; webPage.onMessage = fromPage; rfalse; }
+#includeI6 "grammar"

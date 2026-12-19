@@ -32,6 +32,7 @@ Many of these began life in the orLibrary, my collection of Inform 6 extensions,
 - [Miscellaneous enhancements](#miscellaneous-enhancements)
   - [menu](#menu): help, hints and choices
   - [statusLine](#statusline): a status line in three parts
+  - [webPage](#webpage): talk to the web page the game is played on
 - [Additional verbs](#additional-verbs)
   - [distinctRead](#distinctread): READ is not EXAMINE
   - [review](#review): look again, for free
@@ -821,6 +822,41 @@ replace void statusMiddle() { print("Chapter One"); }
 
 Left alone, the left shows the location, the middle is empty, and the right shows the score and moves (or the time).
 
+### webPage
+
+```bgl
+#include <extensions/stdlib/webPage>
+```
+
+Messages between a Glulx game and the web page that plays it.  The game can put markup on the page, add to it, or run script there; the page can send the game messages, which arrive while the game waits for input.  Only a page made by Beguilex answers (Export for Web, Preview Web Page, or the Play and Debug panels), and only for a game that includes this extension.  Under any other interpreter `webPage.available()` is false and sending does nothing, so the game should still read well without it.
+
+```bgl
+object frame {
+    short_name = "empty frame";
+    attributes = {static};
+    void description() {
+        if(!webPage.available()) { print("The frame is empty.^"); return; }
+        print("A picture fades into the frame.^");
+        webPage.setHtml("#frame", "<img src=~picture.svg~>");
+    }
+}
+```
+
+- `setHtml(selector, markup)` replaces what the page element holds; `appendHtml(selector, markup)` adds to it; `runScript(code)` runs script on the page.
+- `send(kind, target, body)` sends a message of the page's own kind, for the page to handle with `bglWebPage.on(kind, fn)`.
+- `onMessage` names the routine called for each message from the page.  In it, `printMessage()` prints the message and `messageIs(text)` compares it, ignoring case.
+
+```bgl
+void fromPage() {
+    if(webPage.messageIs("wave")) print("Someone beyond the page waves at you.^");
+}
+bool Initialise() { location = workshop; webPage.onMessage = fromPage; rfalse; }
+```
+
+On the page, `bglWebPage.send(text)` sends the game a message.  Put the elements the game fills in the page's own `web/index.html`.
+
+Messages hold Latin-1 text: other characters reach the page as `?`.  A message from the game holds up to 4096 characters, and one from the page up to 1024.
+
 ## Additional verbs
 
 ### distinctRead
@@ -956,3 +992,4 @@ Each hook's own file says what it is given and what its answer means.
 | trackSeen | `<extensions/stdlib/trackSeen>` | The `beenSeen` attribute. |
 | uniqueMultiMessage | `<extensions/stdlib/uniqueMultiMessage>` | "6 marbles : Removed." |
 | vagueQuantity | `<extensions/stdlib/vagueQuantity>` | "several marbles" |
+| webPage | `<extensions/stdlib/webPage>` | Messages between a Glulx game and its web page. |
